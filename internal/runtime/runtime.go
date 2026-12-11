@@ -4,10 +4,14 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"math"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,16 +31,40 @@ type Flow struct {
 	kind  string
 	value any
 }
-type Runtime struct {
-	Global    *Env
-	builtins  map[string]builtin
-	callDepth int
-	maxLoop   int
-	stdin     *bufio.Reader
+type httpSession struct {
+	resp *http.Response
+	body *bufio.Reader
 }
 
+type netSession struct {
+	listener net.Listener
+	conn     net.Conn
+	reader   *bufio.Reader
+}
+
+type Runtime struct {
+	Global       *Env
+	builtins     map[string]builtin
+	callDepth    int
+	maxLoop      int
+	stdin        *bufio.Reader
+	httpSessions map[int64]*httpSession
+	httpNext     int64
+	netSessions  map[int64]*netSession
+	netNext      int64
+}
+
+var httpClient = &http.Client{Timeout: 5 * time.Minute}
+
 func New() *Runtime {
-	r := &Runtime{Global: NewEnv(nil), builtins: map[string]builtin{}, maxLoop: 10_000_000, stdin: bufio.NewReader(os.Stdin)}
+	r := &Runtime{
+		Global:       NewEnv(nil),
+		builtins:     map[string]builtin{},
+		maxLoop:      10_000_000,
+		stdin:        bufio.NewReader(os.Stdin),
+		httpSessions: map[int64]*httpSession{},
+		netSessions:  map[int64]*netSession{},
+	}
 	r.registerBuiltins()
 	return r
 }
@@ -70,7 +98,7 @@ func (r *Runtime) execStmt(s *frontend.Stmt, env *Env) (any, error) {
 		return int64(0), nil
 	}
 	switch s.Kind {
-	case "define", "const", "typed_define":
+	case "define", "const", "typed_define", "shared_define":
 		v, err := r.eval(s.Expr, env)
 		if err != nil {
 			return nil, err
@@ -81,10 +109,16 @@ func (r *Runtime) execStmt(s *frontend.Stmt, env *Env) (any, error) {
 				return nil, err
 			}
 		}
-		if _, exists := env.values[s.Name]; exists {
+		target := env
+		if s.Kind == "shared_define" {
+			// `bersama` selalu mendaftar di lingkungan global, dari
+			// lingkup mana pun ia ditulis (runtime utas-tunggal).
+			target = r.Global
+		}
+		if _, exists := target.values[s.Name]; exists {
 			return nil, langError{3, "variabel " + s.Name + " sudah dibuat pada lingkup ini"}
 		}
-		env.Define(s.Name, v, s.Kind == "const")
+		target.Define(s.Name, v, s.Kind == "const")
 		return v, nil
 	case "assign":
 		v, err := r.eval(s.Expr, env)
@@ -863,6 +897,53 @@ func suffix(s string) string {
 	return " " + s
 }
 
+// jsonLookup menelusuri nilai JSON memakai jalur bertitik, mis. "response.id"
+// atau "output.0.content.0.text". Indeks larik ditulis sebagai angka.
+func jsonLookup(root any, path string) (any, bool) {
+	if path == "" {
+		return root, true
+	}
+	current := root
+	for _, part := range strings.Split(path, ".") {
+		if part == "" {
+			continue
+		}
+		switch node := current.(type) {
+		case map[string]any:
+			value, ok := node[part]
+			if !ok {
+				return nil, false
+			}
+			current = value
+		case []any:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(node) {
+				return nil, false
+			}
+			current = node[index]
+		default:
+			return nil, false
+		}
+	}
+	return current, true
+}
+
+func jsonValueText(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	default:
+		return display(v)
+	}
+}
+
 func dataSlice(args []any) ([]any, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("data larik diperlukan")
@@ -922,6 +1003,13 @@ func (r *Runtime) registerBuiltins() {
 		return a[0], nil
 	})
 	reg([]string{"baris_baru", "standar.layar.baris_baru"}, func(a []any) (any, error) { fmt.Println(); return int64(0), nil })
+	reg([]string{"layar_interaktif", "standar.layar.interaktif"}, func(a []any) (any, error) {
+		info, err := os.Stdin.Stat()
+		if err != nil {
+			return int64(0), nil
+		}
+		return boolInt(info.Mode()&os.ModeCharDevice != 0), nil
+	})
 	reg([]string{"panjang", "standar.teks.panjang"}, func(a []any) (any, error) {
 		if len(a) != 1 {
 			return nil, fmt.Errorf("panjang membutuhkan satu argumen")
@@ -1303,6 +1391,29 @@ func (r *Runtime) registerBuiltins() {
 		}
 		e := os.Chdir(display(a[0]))
 		if e != nil {
+			return int64(0), nil
+		}
+		return int64(1), nil
+	})
+	reg([]string{"daftar_direktori", "standar.direktori.daftar_direktori"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("daftar_direktori membutuhkan jalur")
+		}
+		entries, e := os.ReadDir(display(a[0]))
+		if e != nil {
+			return []any{}, nil
+		}
+		names := make([]any, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names, nil
+	})
+	reg([]string{"pindah_berkas", "standar.berkas.pindah_berkas"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("pindah_berkas membutuhkan jalur lama dan baru")
+		}
+		if e := os.Rename(display(a[0]), display(a[1])); e != nil {
 			return int64(0), nil
 		}
 		return int64(1), nil
@@ -1962,5 +2073,505 @@ func (r *Runtime) registerBuiltins() {
 			return "Selamat sore", nil
 		}
 		return "Selamat malam", nil
+	})
+
+	// --- standar.jalur ---
+	reg([]string{"gabung_jalur", "standar.jalur.gabung_jalur"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("gabung_jalur membutuhkan dua jalur")
+		}
+		return filepath.Join(display(a[0]), display(a[1])), nil
+	})
+	reg([]string{"induk_jalur", "standar.jalur.induk_jalur"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("induk_jalur membutuhkan jalur")
+		}
+		return filepath.Dir(display(a[0])), nil
+	})
+	reg([]string{"nama_dari_jalur", "standar.jalur.nama_dari_jalur"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("nama_dari_jalur membutuhkan jalur")
+		}
+		return filepath.Base(display(a[0])), nil
+	})
+	reg([]string{"akhiran_jalur", "standar.jalur.akhiran_jalur"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("akhiran_jalur membutuhkan jalur")
+		}
+		return filepath.Ext(display(a[0])), nil
+	})
+	reg([]string{"jalur_mutlak", "standar.jalur.jalur_mutlak"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("jalur_mutlak membutuhkan jalur")
+		}
+		return filepath.Abs(display(a[0]))
+	})
+
+	// --- standar.json ---
+	jsonArgs := func(a []any, name string) (any, string, error) {
+		if len(a) != 2 {
+			return nil, "", fmt.Errorf("%s membutuhkan teks JSON dan kunci", name)
+		}
+		var value any
+		if err := json.Unmarshal([]byte(display(a[0])), &value); err != nil {
+			return nil, "", fmt.Errorf("%s: JSON tidak sah: %w", name, err)
+		}
+		return value, display(a[1]), nil
+	}
+	reg([]string{"json_sah", "standar.json.json_sah"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("json_sah membutuhkan teks JSON")
+		}
+		var value any
+		return boolInt(json.Unmarshal([]byte(display(a[0])), &value) == nil), nil
+	})
+	reg([]string{"json_ada", "standar.json.json_ada"}, func(a []any) (any, error) {
+		value, key, err := jsonArgs(a, "json_ada")
+		if err != nil {
+			return nil, err
+		}
+		_, ok := jsonLookup(value, key)
+		return boolInt(ok), nil
+	})
+	reg([]string{"json_teks", "standar.json.json_teks"}, func(a []any) (any, error) {
+		value, key, err := jsonArgs(a, "json_teks")
+		if err != nil {
+			return nil, err
+		}
+		found, ok := jsonLookup(value, key)
+		if !ok {
+			return "", nil
+		}
+		return jsonValueText(found), nil
+	})
+	reg([]string{"json_angka", "standar.json.json_angka"}, func(a []any) (any, error) {
+		value, key, err := jsonArgs(a, "json_angka")
+		if err != nil {
+			return nil, err
+		}
+		found, ok := jsonLookup(value, key)
+		if !ok {
+			return int64(0), nil
+		}
+		switch v := found.(type) {
+		case float64:
+			if v == math.Trunc(v) {
+				return int64(v), nil
+			}
+			return v, nil
+		case bool:
+			if v {
+				return int64(1), nil
+			}
+			return int64(0), nil
+		case string:
+			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+				return n, nil
+			}
+			if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+				return f, nil
+			}
+			return int64(0), nil
+		default:
+			return int64(0), nil
+		}
+	})
+	reg([]string{"json_ambil", "standar.json.json_ambil"}, func(a []any) (any, error) {
+		value, key, err := jsonArgs(a, "json_ambil")
+		if err != nil {
+			return nil, err
+		}
+		found, ok := jsonLookup(value, key)
+		if !ok {
+			return int64(0), nil
+		}
+		return found, nil
+	})
+	reg([]string{"json_panjang", "standar.json.json_panjang"}, func(a []any) (any, error) {
+		value, key, err := jsonArgs(a, "json_panjang")
+		if err != nil {
+			return nil, err
+		}
+		found, ok := jsonLookup(value, key)
+		if !ok {
+			return int64(0), nil
+		}
+		switch v := found.(type) {
+		case []any:
+			return int64(len(v)), nil
+		case map[string]any:
+			return int64(len(v)), nil
+		case string:
+			return int64(len(v)), nil
+		default:
+			return int64(0), nil
+		}
+	})
+	reg([]string{"json_kutip", "standar.json.json_kutip"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("json_kutip membutuhkan teks")
+		}
+		quoted, err := json.Marshal(display(a[0]))
+		if err != nil {
+			return nil, err
+		}
+		return string(quoted), nil
+	})
+
+	// --- standar.http ---
+	reg([]string{"permintaan_get", "standar.http.permintaan_get"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("permintaan_get membutuhkan url")
+		}
+		resp, err := httpClient.Get(display(a[0]))
+		if err != nil {
+			return nil, fmt.Errorf("permintaan_get: %w", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("permintaan_get: %w", err)
+		}
+		return string(body), nil
+	})
+	reg([]string{"permintaan_post", "standar.http.permintaan_post"}, func(a []any) (any, error) {
+		if len(a) != 3 {
+			return nil, fmt.Errorf("permintaan_post membutuhkan url, badan, dan otorisasi")
+		}
+		req, err := http.NewRequest(http.MethodPost, display(a[0]), strings.NewReader(display(a[1])))
+		if err != nil {
+			return nil, fmt.Errorf("permintaan_post: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		if token := display(a[2]); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("permintaan_post: %w", err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("permintaan_post: %w", err)
+		}
+		return string(body), nil
+	})
+	bukaHTTP := func(method, url, body, token string) (any, error) {
+		var reader io.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, url, reader)
+		if err != nil {
+			return nil, fmt.Errorf("http_buka: %w", err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("http_buka: %w", err)
+		}
+		r.httpNext++
+		r.httpSessions[r.httpNext] = &httpSession{resp: resp, body: bufio.NewReader(resp.Body)}
+		return r.httpNext, nil
+	}
+	reg([]string{"http_buka", "standar.http.http_buka"}, func(a []any) (any, error) {
+		if len(a) != 4 {
+			return nil, fmt.Errorf("http_buka membutuhkan metode, url, badan, dan otorisasi")
+		}
+		return bukaHTTP(strings.ToUpper(display(a[0])), display(a[1]), display(a[2]), display(a[3]))
+	})
+	reg([]string{"http_buka_post", "standar.http.http_buka_post"}, func(a []any) (any, error) {
+		if len(a) != 3 {
+			return nil, fmt.Errorf("http_buka_post membutuhkan url, badan, dan otorisasi")
+		}
+		return bukaHTTP(http.MethodPost, display(a[0]), display(a[1]), display(a[2]))
+	})
+	sesiHTTP := func(a []any, name string) (*httpSession, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("%s membutuhkan pegangan HTTP", name)
+		}
+		handle, err := toInt(a[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s: pegangan bukan angka", name)
+		}
+		session, ok := r.httpSessions[handle]
+		if !ok {
+			return nil, fmt.Errorf("%s: pegangan HTTP tidak dikenal", name)
+		}
+		return session, nil
+	}
+	reg([]string{"http_status", "standar.http.http_status"}, func(a []any) (any, error) {
+		session, err := sesiHTTP(a, "http_status")
+		if err != nil {
+			return nil, err
+		}
+		return int64(session.resp.StatusCode), nil
+	})
+	reg([]string{"http_kepala", "standar.http.http_kepala"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("http_kepala membutuhkan pegangan dan nama kepala")
+		}
+		session, err := sesiHTTP(a[:1], "http_kepala")
+		if err != nil {
+			return nil, err
+		}
+		return session.resp.Header.Get(display(a[1])), nil
+	})
+	reg([]string{"http_akhir", "standar.http.http_akhir"}, func(a []any) (any, error) {
+		session, err := sesiHTTP(a, "http_akhir")
+		if err != nil {
+			return nil, err
+		}
+		_, err = session.body.Peek(1)
+		return boolInt(err != nil), nil
+	})
+	reg([]string{"http_baris", "standar.http.http_baris"}, func(a []any) (any, error) {
+		session, err := sesiHTTP(a, "http_baris")
+		if err != nil {
+			return nil, err
+		}
+		line, err := session.body.ReadString('\n')
+		if err != nil && line == "" {
+			return "", nil
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	})
+	reg([]string{"http_badan", "standar.http.http_badan", "badan_jawaban", "standar.http.badan_jawaban"}, func(a []any) (any, error) {
+		session, err := sesiHTTP(a, "http_badan")
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(session.body)
+		if err != nil {
+			return nil, fmt.Errorf("http_badan: %w", err)
+		}
+		return string(body), nil
+	})
+	reg([]string{"http_tutup", "standar.http.http_tutup"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("http_tutup membutuhkan pegangan HTTP")
+		}
+		handle, err := toInt(a[0])
+		if err != nil {
+			return int64(0), nil
+		}
+		session, ok := r.httpSessions[handle]
+		if !ok {
+			return int64(0), nil
+		}
+		_ = session.resp.Body.Close()
+		delete(r.httpSessions, handle)
+		return int64(1), nil
+	})
+	reg([]string{"http_atas_waktu", "standar.http.http_atas_waktu"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("http_atas_waktu membutuhkan milidetik")
+		}
+		ms, err := toInt(a[0])
+		if err != nil || ms < 0 {
+			return nil, fmt.Errorf("batas waktu harus milidetik non-negatif")
+		}
+		httpClient.Timeout = time.Duration(ms) * time.Millisecond
+		return int64(1), nil
+	})
+
+	reg([]string{"nomor_proses", "standar.diagnostik.nomor_proses_ini"}, func(a []any) (any, error) {
+		if len(a) != 0 {
+			return nil, fmt.Errorf("nomor_proses tidak membutuhkan argumen")
+		}
+		return int64(os.Getpid()), nil
+	})
+	reg([]string{"buat_berkas_eksklusif", "standar.berkas.buat_berkas_eksklusif"}, func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("buat_berkas_eksklusif membutuhkan jalur")
+		}
+		f, err := os.OpenFile(display(a[0]), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		if err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return int64(0), nil
+			}
+			return nil, err
+		}
+		_ = f.Close()
+		return int64(1), nil
+	})
+
+	// --- standar.jaringan ---
+	sesiJaringan := func(a []any, name string) (*netSession, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("%s membutuhkan pegangan jaringan", name)
+		}
+		handle, err := toInt(a[0])
+		if err != nil {
+			return nil, fmt.Errorf("%s: pegangan bukan angka", name)
+		}
+		session, ok := r.netSessions[handle]
+		if !ok {
+			return nil, fmt.Errorf("%s: pegangan jaringan tidak dikenal", name)
+		}
+		return session, nil
+	}
+	bukaDengar := func(host string, a []any, name string) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("%s membutuhkan port", name)
+		}
+		port, err := toInt(a[0])
+		if err != nil || port < 0 || port > 65535 {
+			return nil, fmt.Errorf("%s: port tidak sah", name)
+		}
+		listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, port))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		r.netNext++
+		r.netSessions[r.netNext] = &netSession{listener: listener}
+		return r.netNext, nil
+	}
+	reg([]string{"dengar", "standar.jaringan.dengar"}, func(a []any) (any, error) {
+		return bukaDengar("127.0.0.1", a, "dengar")
+	})
+	reg([]string{"dengar_semua", "standar.jaringan.dengar_semua"}, func(a []any) (any, error) {
+		return bukaDengar("0.0.0.0", a, "dengar_semua")
+	})
+	reg([]string{"sambung", "standar.jaringan.sambung"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("sambung membutuhkan host dan port")
+		}
+		port, err := toInt(a[1])
+		if err != nil || port < 0 || port > 65535 {
+			return nil, fmt.Errorf("sambung: port tidak sah")
+		}
+		conn, err := net.Dial("tcp", fmt.Sprintf("%s:%d", display(a[0]), port))
+		if err != nil {
+			return nil, fmt.Errorf("sambung: %w", err)
+		}
+		r.netNext++
+		r.netSessions[r.netNext] = &netSession{conn: conn, reader: bufio.NewReader(conn)}
+		return r.netNext, nil
+	})
+	reg([]string{"terima", "standar.jaringan.terima"}, func(a []any) (any, error) {
+		session, err := sesiJaringan(a, "terima")
+		if err != nil {
+			return nil, err
+		}
+		if session.listener == nil {
+			return nil, fmt.Errorf("terima: pegangan bukan pendengar")
+		}
+		conn, err := session.listener.Accept()
+		if err != nil {
+			return nil, fmt.Errorf("terima: %w", err)
+		}
+		r.netNext++
+		r.netSessions[r.netNext] = &netSession{conn: conn, reader: bufio.NewReader(conn)}
+		return r.netNext, nil
+	})
+	reg([]string{"baca_koneksi", "standar.jaringan.baca_koneksi"}, func(a []any) (any, error) {
+		session, err := sesiJaringan(a, "baca_koneksi")
+		if err != nil {
+			return nil, err
+		}
+		if session.reader == nil {
+			return nil, fmt.Errorf("baca_koneksi: pegangan bukan koneksi")
+		}
+		line, err := session.reader.ReadString('\n')
+		if err != nil && line == "" {
+			return "", nil
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	})
+	reg([]string{"terima_isi", "standar.jaringan.terima_isi"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("terima_isi membutuhkan pegangan dan batas byte")
+		}
+		session, err := sesiJaringan(a[:1], "terima_isi")
+		if err != nil {
+			return nil, err
+		}
+		if session.reader == nil {
+			return nil, fmt.Errorf("terima_isi: pegangan bukan koneksi")
+		}
+		limit, err := toInt(a[1])
+		if err != nil || limit < 0 {
+			return nil, fmt.Errorf("terima_isi: batas byte tidak sah")
+		}
+		if limit > 16*1024*1024 {
+			limit = 16 * 1024 * 1024
+		}
+		buffer := make([]byte, int(limit))
+		read, err := io.ReadFull(session.reader, buffer)
+		if err != nil && read == 0 {
+			return "", nil
+		}
+		return string(buffer[:read]), nil
+	})
+	reg([]string{"kirim_koneksi", "standar.jaringan.kirim_koneksi"}, func(a []any) (any, error) {
+		if len(a) != 2 {
+			return nil, fmt.Errorf("kirim_koneksi membutuhkan pegangan dan teks")
+		}
+		session, err := sesiJaringan(a[:1], "kirim_koneksi")
+		if err != nil {
+			return nil, err
+		}
+		if session.conn == nil {
+			return nil, fmt.Errorf("kirim_koneksi: pegangan bukan koneksi")
+		}
+		written, err := session.conn.Write([]byte(display(a[1])))
+		if err != nil {
+			return int64(0), nil
+		}
+		return int64(written), nil
+	})
+	tutupJaringan := func(a []any) (any, error) {
+		if len(a) != 1 {
+			return nil, fmt.Errorf("tutup_koneksi membutuhkan pegangan")
+		}
+		handle, err := toInt(a[0])
+		if err != nil {
+			return int64(0), nil
+		}
+		session, ok := r.netSessions[handle]
+		if !ok {
+			return int64(0), nil
+		}
+		if session.conn != nil {
+			_ = session.conn.Close()
+		}
+		if session.listener != nil {
+			_ = session.listener.Close()
+		}
+		delete(r.netSessions, handle)
+		return int64(1), nil
+	}
+	reg([]string{"tutup_koneksi", "standar.jaringan.tutup_koneksi", "lepas", "standar.jaringan.lepas"}, tutupJaringan)
+	reg([]string{"port_dengar", "standar.jaringan.port_dengar"}, func(a []any) (any, error) {
+		session, err := sesiJaringan(a, "port_dengar")
+		if err != nil {
+			return nil, err
+		}
+		if session.listener == nil {
+			return int64(0), nil
+		}
+		if addr, ok := session.listener.Addr().(*net.TCPAddr); ok {
+			return int64(addr.Port), nil
+		}
+		return int64(0), nil
+	})
+	reg([]string{"alamat_koneksi", "standar.jaringan.alamat_koneksi"}, func(a []any) (any, error) {
+		session, err := sesiJaringan(a, "alamat_koneksi")
+		if err != nil {
+			return nil, err
+		}
+		if session.conn == nil {
+			return "", nil
+		}
+		return session.conn.RemoteAddr().String(), nil
 	})
 }

@@ -1,0 +1,258 @@
+# Server SSE, ditulis sepenuhnya dalam VieUnicorn 26.
+# Jalankan: MODEL_API_KEY=... unicorn26 run contoh/server-sse.un [port] [--semua]
+# Endpoint: GET /sehat, GET /sse, POST /v1/responses (proxy ke api.meta.ai).
+# Default hanya 127.0.0.1; pakai --semua untuk 0.0.0.0.
+# Opsional SSE_TOKEN: bila diatur, POST /v1/responses wajib
+# header Authorization: Bearer <token>. Badan > 1 MiB ditolak 413.
+# Server melayani satu koneksi pada satu waktu.
+
+#masukan <standar.jalur>
+#masukan <standar.jaringan>
+#masukan <standar.teks>
+#masukan <standar.json>
+#masukan <standar.peta>
+#masukan <standar.argumen>
+#masukan <standar.layar>
+#masukan <standar.waktu>
+#masukan <standar.http>
+#masukan <standar.lingkungan>
+
+program "server-sse VieUnicorn 26"
+    buat PORT = 8799
+    buat SEMUA_ANTARMUKA = 0
+    buat ALAMAT_MODEL = "https://api.meta.ai/v1"
+    buat KUNCI = ""
+    buat TOKEN_AKSES = ""
+
+    fungsi awal_argumen()
+        buat mulai = 0
+        buat jumlah = argumen_jumlah()
+        buat i = 0
+        selama i kurang dari jumlah
+            buat akhiran = akhiran_jalur(argumen_ke(i))
+            jika akhiran sama dengan ".un" atau akhiran sama dengan ".uobj"
+                ubah mulai = i + 1
+            tutup jika
+            ubah i = i + 1
+        tutup selama
+        kembalikan mulai
+    tutup fungsi
+
+    fungsi balas(conn, status, tipe, badan)
+        buat kepala = "HTTP/1.1 " + status + "\r\n"
+        ubah kepala = kepala + "Content-Type: " + tipe + "\r\n"
+        ubah kepala = kepala + "Content-Length: " + angka_ke_teks(panjang(badan)) + "\r\n"
+        ubah kepala = kepala + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n"
+        kirim_koneksi(conn, kepala + badan)
+    tutup fungsi
+
+    fungsi mulai_sse(conn)
+        buat kepala = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+        kirim_koneksi(conn, kepala)
+    tutup fungsi
+
+    fungsi acara(conn, id, jenis, data)
+        buat isi = ""
+        jika panjang(id) lebih dari 0
+            ubah isi = "id: " + id + "\n"
+        tutup jika
+        jika panjang(jenis) lebih dari 0
+            ubah isi = isi + "event: " + jenis + "\n"
+        tutup jika
+        ubah isi = isi + "data: " + data + "\n\n"
+        kirim_koneksi(conn, isi)
+    tutup fungsi
+
+    fungsi baca_permintaan(conn)
+        buat baris = baca_koneksi(conn)
+        buat metode = ""
+        buat jalur = ""
+        buat pos_spasi = cari(baris, " ")
+        jika pos_spasi bukan -1
+            ubah metode = potong(baris, 0, pos_spasi)
+            buat sisa = potong(baris, pos_spasi + 1, panjang(baris) - pos_spasi - 1)
+            buat pos_kedua = cari(sisa, " ")
+            jika pos_kedua bukan -1
+                ubah jalur = potong(sisa, 0, pos_kedua)
+            lainnya
+                ubah jalur = sisa
+            tutup jika
+        tutup jika
+        buat panjang_badan = 0
+        buat otorisasi = ""
+        buat h = baca_koneksi(conn)
+        selama panjang(h) lebih dari 0
+            jika cari(h, "Content-Length:") sama dengan 0 atau cari(h, "content-length:") sama dengan 0
+                buat pos_titik = cari(h, ":")
+                buat nilai = potong(h, pos_titik + 1, panjang(h) - pos_titik - 1)
+                ubah panjang_badan = teks_ke_angka(nilai)
+            lainnya jika cari(h, "Authorization:") sama dengan 0 atau cari(h, "authorization:") sama dengan 0
+                buat pos_auth = cari(h, ":")
+                ubah otorisasi = potong(h, pos_auth + 1, panjang(h) - pos_auth - 1)
+                selama panjang(otorisasi) lebih dari 0 dan potong(otorisasi, 0, 1) sama dengan " "
+                    ubah otorisasi = potong(otorisasi, 1, panjang(otorisasi) - 1)
+                tutup selama
+            tutup jika
+            ubah h = baca_koneksi(conn)
+        tutup selama
+        buat badan = ""
+        jika panjang_badan lebih dari 0 dan panjang_badan kurang dari 1048577
+            ubah badan = terima_isi(conn, panjang_badan)
+        tutup jika
+        buat hasil = peta_baru()
+        peta_isi(hasil, "metode", metode)
+        peta_isi(hasil, "jalur", jalur)
+        peta_isi(hasil, "badan", badan)
+        peta_isi(hasil, "otorisasi", otorisasi)
+        buat terlalu_besar = 0
+        jika panjang_badan lebih dari 1048576
+            ubah terlalu_besar = 1
+        tutup jika
+        peta_isi(hasil, "terlalu_besar", terlalu_besar)
+        kembalikan hasil
+    tutup fungsi
+
+    fungsi teks_status(kode)
+        jika kode sama dengan 400
+            kembalikan "400 Bad Request"
+        lainnya jika kode sama dengan 401
+            kembalikan "401 Unauthorized"
+        lainnya jika kode sama dengan 402
+            kembalikan "402 Payment Required"
+        lainnya jika kode sama dengan 403
+            kembalikan "403 Forbidden"
+        lainnya jika kode sama dengan 404
+            kembalikan "404 Not Found"
+        lainnya jika kode sama dengan 429
+            kembalikan "429 Too Many Requests"
+        tutup jika
+        kembalikan "502 Bad Gateway"
+    tutup fungsi
+
+    fungsi layani_model(conn, badan, otorisasi)
+        jika panjang(TOKEN_AKSES) lebih dari 0
+            jika otorisasi bukan "Bearer " + TOKEN_AKSES
+                balas(conn, "401 Unauthorized", "application/json", "{\"error\":{\"message\":\"token tidak sah\"}}")
+                kembalikan 0
+            tutup jika
+        tutup jika
+        jika panjang(KUNCI) sama dengan 0
+            balas(conn, "401 Unauthorized", "application/json", "{\"error\":{\"message\":\"MODEL_API_KEY belum diatur di server\"}}")
+            kembalikan 0
+        tutup jika
+        buat h = http_buka_post(ALAMAT_MODEL, badan, KUNCI)
+        buat status = http_status(h)
+        jika status lebih dari 399
+            buat isi = ""
+            selama http_akhir(h) sama dengan 0
+                ubah isi = isi + http_baris(h) + "\n"
+            tutup selama
+            http_tutup(h)
+            balas(conn, teks_status(status), "application/json", isi)
+            kembalikan 0
+        tutup jika
+        jika json_teks(badan, "stream") sama dengan "false"
+            buat isi = ""
+            selama http_akhir(h) sama dengan 0
+                ubah isi = isi + http_baris(h) + "\n"
+            tutup selama
+            http_tutup(h)
+            balas(conn, "200 OK", "application/json", isi)
+        lainnya
+            mulai_sse(conn)
+            selama http_akhir(h) sama dengan 0
+                kirim_koneksi(conn, http_baris(h) + "\n")
+            tutup selama
+            http_tutup(h)
+        tutup jika
+        kembalikan 1
+    tutup fungsi
+
+    fungsi layani(conn)
+        buat minta = baca_permintaan(conn)
+        buat metode = peta_ambil(minta, "metode")
+        buat jalur = peta_ambil(minta, "jalur")
+        buat badan = peta_ambil(minta, "badan")
+        jika panjang(metode) sama dengan 0
+            tutup_koneksi(conn)
+            kembalikan 0
+        tutup jika
+        jika peta_ambil(minta, "terlalu_besar") sama dengan 1
+            balas(conn, "413 Payload Too Large", "application/json", "{\"error\":{\"message\":\"badan melebihi 1 MiB\"}}")
+            tutup_koneksi(conn)
+            kembalikan 0
+        tutup jika
+        jika jalur sama dengan "/sehat"
+            balas(conn, "200 OK", "application/json", "{\"status\":\"sehat\",\"bahasa\":\"VieUnicorn 26\"}")
+        lainnya jika jalur sama dengan "/sse"
+            mulai_sse(conn)
+            buat i = 1
+            selama i kurang dari 6
+                acara(conn, "evt-" + angka_ke_teks(i), "pesan", "{\"nomor\":" + angka_ke_teks(i) + ",\"pesan\":\"halo dari VieUnicorn\"}")
+                tunda(500)
+                ubah i = i + 1
+            tutup selama
+        lainnya jika jalur sama dengan "/v1/responses" dan metode sama dengan "POST"
+            layani_model(conn, badan, peta_ambil(minta, "otorisasi"))
+        lainnya jika jalur sama dengan "/"
+            balas(conn, "200 OK", "text/plain; charset=utf-8", "server-sse VieUnicorn 26\n- GET /sehat\n- GET /sse\n- POST /v1/responses (proxy api.meta.ai)\n")
+        lainnya
+            balas(conn, "404 Not Found", "text/plain; charset=utf-8", "tidak ditemukan")
+        tutup jika
+        tutup_koneksi(conn)
+        kembalikan 1
+    tutup fungsi
+
+    buat mulai = awal_argumen()
+    buat jumlah = argumen_jumlah()
+    buat i_arg = mulai
+    selama i_arg kurang dari jumlah
+        buat a = argumen_ke(i_arg)
+        jika a sama dengan "--semua"
+            ubah SEMUA_ANTARMUKA = 1
+        lainnya
+            buat port_arg = teks_ke_angka(a)
+            jika port_arg lebih dari 0
+                ubah PORT = port_arg
+            tutup jika
+        tutup jika
+        ubah i_arg = i_arg + 1
+    tutup selama
+
+    buat alamat_env = variabel_lingkungan("META_BASE_URL")
+    jika panjang(alamat_env) lebih dari 0
+        ubah ALAMAT_MODEL = alamat_env
+    tutup jika
+    jika cari(ALAMAT_MODEL, "/responses") sama dengan -1
+        ubah ALAMAT_MODEL = ALAMAT_MODEL + "/responses"
+    tutup jika
+    ubah KUNCI = variabel_lingkungan("MODEL_API_KEY")
+    jika panjang(KUNCI) sama dengan 0
+        ubah KUNCI = variabel_lingkungan("META_API_KEY")
+    tutup jika
+    jika panjang(KUNCI) sama dengan 0
+        ubah KUNCI = variabel_lingkungan("MUSE_API_KEY")
+    tutup jika
+    ubah TOKEN_AKSES = variabel_lingkungan("SSE_TOKEN")
+
+    buat pendengar = 0
+    jika SEMUA_ANTARMUKA sama dengan 1
+        ubah pendengar = dengar_semua(PORT)
+    lainnya
+        ubah pendengar = dengar(PORT)
+    tutup jika
+    jika SEMUA_ANTARMUKA sama dengan 1
+        cetak "[peringatan] bind 0.0.0.0 — atur SSE_TOKEN agar /v1/responses tidak terbuka untuk jaringan."
+    tutup jika
+    buat port_asli = port_dengar(pendengar)
+    buat status_kunci = "BELUM ada"
+    jika panjang(KUNCI) lebih dari 0
+        ubah status_kunci = "terpasang"
+    tutup jika
+    cetak "Server SSE VieUnicorn 26 di http://127.0.0.1:" + angka_ke_teks(port_asli) + " (kunci model: " + status_kunci + ")"
+    selama 1 sama dengan 1
+        buat koneksi = terima(pendengar)
+        buat hasil = layani(koneksi)
+    tutup selama
+selesai
+akhir

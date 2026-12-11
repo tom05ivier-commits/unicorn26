@@ -34,6 +34,10 @@ var implemented = map[string]string{
 	"standar.antrean":    "Antrean FIFO.",
 	"standar.tumpukan":   "Tumpukan LIFO.",
 	"standar.bahasa":     "Utilitas bahasa Indonesia.",
+	"standar.jalur":      "Potongan dan penggabungan jalur berkas.",
+	"standar.json":       "Pembaca dan pengutip JSON.",
+	"standar.http":       "Permintaan HTTP dan aliran baris jawaban.",
+	"standar.jaringan":   "Server dan klien TCP dasar.",
 }
 
 var known = map[string]Module{}

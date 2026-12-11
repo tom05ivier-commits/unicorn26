@@ -41,7 +41,7 @@ selesai
 - `buat` membuat variabel baru.
 - `ubah` mengubah variabel yang sudah ada.
 - `tetap` membuat konstanta.
-- `bersama` membuat nilai global yang dapat diakses lintas utas. Akses tulis bersama perlu sinkronisasi yang sesuai.
+- `bersama` membuat nilai global yang dapat diakses lintas utas. Akses tulis bersama perlu sinkronisasi yang sesuai. Pada runtime bootstrap utas-tunggal, `bersama` terdaftar di lingkungan global dari lingkup mana pun ia ditulis.
 
 ## 4. Tipe data
 

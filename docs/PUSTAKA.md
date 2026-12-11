@@ -27,7 +27,7 @@ Pencipta dan pengembang: **Rasya**. Katalog mempertahankan nama modul dan API ya
 | `standar` | [`bagianbanyak`](../pustaka/standar/bagianbanyak.un) | Terdata, belum diporting | __garis_batas, jumlah_bagian_multi, __badan_multi, __kosong_di, badan_multi |
 | `standar` | [`bahasa`](../pustaka/standar/bahasa.un) | Runtime parsial | __kata_bilang, __satuan, __bilang, __terbilang, terbilang, sapaan |
 | `standar` | [`basisdata`](../pustaka/standar/basisdata.un) | Terdata, belum diporting | bd_buka, __bd_letak, bd_simpan, bd_ambil, bd_banyak, bd_tutup |
-| `standar` | [`berkas`](../pustaka/standar/berkas.un) | Runtime parsial | __isi_berkas, baca_berkas, __simpan, tulis_berkas, tambah_berkas, ukuran_berkas, hapus_berkas |
+| `standar` | [`berkas`](../pustaka/standar/berkas.un) | Runtime parsial | baca_berkas, tulis_berkas, tambah_berkas, ukuran_berkas, hapus_berkas, pindah_berkas, buat_berkas_eksklusif |
 | `standar` | [`berkassementara`](../pustaka/standar/berkassementara.un) | Terdata, belum diporting | __tambah_angka, __nama_sementara, nama_sementara |
 | `standar` | [`bilangan`](../pustaka/standar/bilangan.un) | Runtime parsial | genap, ganjil, tanda_angka, habis_dibagi |
 | `standar` | [`bilanganbesar`](../pustaka/standar/bilanganbesar.un) | Terdata, belum diporting | __raksasa_tambah, __buang_nol, __raksasa_kali, raksasa_banding, raksasa_tambah, raksasa_kali |
@@ -41,7 +41,7 @@ Pencipta dan pengembang: **Rasya**. Katalog mempertahankan nama modul dan API ya
 | `standar` | [`deserialisasi`](../pustaka/standar/deserialisasi.un) | Terdata, belum diporting | __bidang, bidang_ada, bidang_teks |
 | `standar` | [`desimal`](../pustaka/standar/desimal.un) | Terdata, belum diporting | desimal_dari_teks, desimal_kali, desimal_bagi, __d_angka, __desimal_teks, desimal_teks |
 | `standar` | [`diagnostik`](../pustaka/standar/diagnostik.un) | Terdata, belum diporting | nomor_proses_ini, memori_dipakai_kb, berkas_terbuka_sah |
-| `standar` | [`direktori`](../pustaka/standar/direktori.un) | Runtime parsial | buat_direktori, hapus_direktori, pindah_direktori |
+| `standar` | [`direktori`](../pustaka/standar/direktori.un) | Runtime parsial | buat_direktori, hapus_direktori, pindah_direktori, daftar_direktori |
 | `standar` | [`dns`](../pustaka/standar/dns.un) | Terdata, belum diporting | susun_kueri_dns, __di_hosts, cari_di_hosts |
 | `standar` | [`durasi`](../pustaka/standar/durasi.un) | Terdata, belum diporting | durasi_jam, durasi_menit, durasi_detik, __dua_durasi, __durasi_teks, durasi_teks |
 | `standar` | [`efek`](../pustaka/standar/efek.un) | Terdata, belum diporting | blur, glow, bayangan, transparan |
@@ -62,19 +62,19 @@ Pencipta dan pengembang: **Rasya**. Katalog mempertahankan nama modul dan API ya
 | `standar` | [`hkdf`](../pustaka/standar/hkdf.un) | Terdata, belum diporting | hkdf_ke |
 | `standar` | [`hmac`](../pustaka/standar/hmac.un) | Terdata, belum diporting | __s256_putar, __s256_tetap, __s256_byte, __s256, sha256_ke, hmac_ke, __hx, __heksa_byte, __sha256_heksa, __hmac_heksa … (+3) |
 | `standar` | [`html`](../pustaka/standar/html.un) | Terdata, belum diporting | judul, subjudul, paragraf, kartu, tautan, tombol, gambar, halaman |
-| `standar` | [`http`](../pustaka/standar/http.un) | Terdata, belum diporting | __h_tempel, __h_baris, __permintaan_get, __badan_jawaban, permintaan_get, badan_jawaban |
+| `standar` | [`http`](../pustaka/standar/http.un) | Runtime parsial | permintaan_get, permintaan_post, http_buka, http_buka_post, http_status, http_kepala, http_akhir, http_baris, http_badan, badan_jawaban, http_tutup, http_atas_waktu |
 | `standar` | [`identitas`](../pustaka/standar/identitas.un) | Terdata, belum diporting | __uuid, uuid_baru |
 | `standar` | [`indeks`](../pustaka/standar/indeks.un) | Terdata, belum diporting | indeks_baru, indeks_tambah, indeks_posisi, indeks_ambil |
 | `standar` | [`ip`](../pustaka/standar/ip.un) | Terdata, belum diporting | __blok_ip, ip_awal, ip_siaran, ip_dalam_jaringan, ip_dari |
 | `standar` | [`ipv4`](../pustaka/standar/ipv4.un) | Terdata, belum diporting | ipv4_ke_angka, ipv4_pribadi, __tulis_ip, __angka_ke_ipv4, angka_ke_ipv4 |
 | `standar` | [`ipv6`](../pustaka/standar/ipv6.un) | Terdata, belum diporting | __nilai_v6, __urai_v6, ipv6_sah, ipv6_kelompok |
 | `standar` | [`izin`](../pustaka/standar/izin.un) | Terdata, belum diporting | atur_izin, baca_izin |
-| `standar` | [`jalur`](../pustaka/standar/jalur.un) | Terdata, belum diporting | __garis_akhir, __ambil_jalur, __nama_dari_jalur, __induk_jalur, __akhiran_jalur, __gabung_jalur, nama_dari_jalur, induk_jalur, akhiran_jalur, gabung_jalur |
+| `standar` | [`jalur`](../pustaka/standar/jalur.un) | Runtime parsial | gabung_jalur, induk_jalur, nama_dari_jalur, akhiran_jalur, jalur_mutlak |
 | `standar` | [`jammonoton`](../pustaka/standar/jammonoton.un) | Terdata, belum diporting | monoton_milidetik, selisih_milidetik |
 | `standar` | [`janji`](../pustaka/standar/janji.un) | Terdata, belum diporting | janji_baru, janji_penuhi, janji_sudah, janji_tunggu, janji_buang |
-| `standar` | [`jaringan`](../pustaka/standar/jaringan.un) | Terdata, belum diporting | __lepas, __alamat, __dengar, dengar, dengar_semua, terima, __sambung, sambung, __terima_isi, baca_koneksi … (+8) |
+| `standar` | [`jaringan`](../pustaka/standar/jaringan.un) | Runtime parsial | dengar, dengar_semua, terima, baca_koneksi, terima_isi, kirim_koneksi, tutup_koneksi, lepas, port_dengar, alamat_koneksi, sambung |
 | `standar` | [`jejak`](../pustaka/standar/jejak.un) | Terdata, belum diporting | jejak_angka |
-| `standar` | [`json`](../pustaka/standar/json.un) | Terdata, belum diporting | __letak_json, json_ada, json_angka, __json_teks, json_teks |
+| `standar` | [`json`](../pustaka/standar/json.un) | Runtime parsial | json_sah, json_ada, json_teks, json_angka, json_ambil, json_panjang, json_kutip |
 | `standar` | [`kalender`](../pustaka/standar/kalender.un) | Terdata, belum diporting | kabisat, hari_dalam_bulan, hari_ke |
 | `standar` | [`kamus`](../pustaka/standar/kamus.un) | Terdata, belum diporting | kamus_baru, __kamus_cari, kamus_pasang, kamus_ada, kamus_ambil, kamus_banyak |
 | `standar` | [`kanal`](../pustaka/standar/kanal.un) | Terdata, belum diporting | kanal_baru, kanal_kabari_dalam, kanal_kirim, kanal_terima, kanal_tutup, kanal_isi, kanal_buang |
@@ -102,7 +102,7 @@ Pencipta dan pengembang: **Rasya**. Katalog mempertahankan nama modul dan API ya
 | `standar` | [`kursor`](../pustaka/standar/kursor.un) | Terdata, belum diporting | kursor_baru, kursor_posisi, kursor_ke, kursor_maju, kursor_mundur, kursor_nilai |
 | `standar` | [`kurva`](../pustaka/standar/kurva.un) | Terdata, belum diporting | __kv_gf, __kv_buang, __kv_salin, __kv_tambah, __kv_kurang, __kv_bawa, __kv_tukar, __kv_kemas, __kv_urai, __kv_kali … (+4) |
 | `standar` | [`larik`](../pustaka/standar/larik.un) | Runtime parsial | isi_larik, salin_larik, larik_sama, tukar_larik |
-| `standar` | [`layar`](../pustaka/standar/layar.un) | Runtime parsial | tulis, tulis_angka, baris_baru, baca_angka, baca_baris |
+| `standar` | [`layar`](../pustaka/standar/layar.un) | Runtime parsial | tulis, tulis_angka, baris_baru, interaktif, baca_angka, baca_baris |
 | `standar` | [`lingkungan`](../pustaka/standar/lingkungan.un) | Runtime parsial | __cari_lingkungan, ada_lingkungan, baca_lingkungan |
 | `standar` | [`linux`](../pustaka/standar/linux.un) | Terdata, belum diporting | __isi, __tulis_isi, __ada, __hapus, baca_file, tulis_file, tambah_file, ada_file, hapus_file |
 | `standar` | [`lokal`](../pustaka/standar/lokal.un) | Terdata, belum diporting | __rupiah, rupiah |

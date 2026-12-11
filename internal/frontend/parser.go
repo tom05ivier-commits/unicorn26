@@ -67,7 +67,7 @@ func (p *Parser) parseStmt() (*Stmt, error) {
 		return nil, nil
 	}
 	switch t.Text {
-	case "buat", "ubah", "tetap":
+	case "buat", "ubah", "tetap", "bersama":
 		p.next()
 		if t.Text == "ubah" {
 			target, err := p.parseExpr(1)
@@ -97,7 +97,7 @@ func (p *Parser) parseStmt() (*Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
-		kind := map[string]string{"buat": "define", "tetap": "const"}[t.Text]
+		kind := map[string]string{"buat": "define", "tetap": "const", "bersama": "shared_define"}[t.Text]
 		return &Stmt{Kind: kind, Name: name.Text, Expr: e, Line: t.Line}, nil
 	case "teks", "desimal":
 		p.next()
