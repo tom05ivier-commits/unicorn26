@@ -391,7 +391,11 @@ func (r *Runtime) eval(e *frontend.Expr, env *Env) (any, error) {
 	switch e.Kind {
 	case "number":
 		if e.Integer {
-			return int64(e.Number), nil
+			if e.IntValue == 0 && e.Number != 0 {
+				// Artefak .uobj lama hanya menyimpan nilai float64.
+				return int64(e.Number), nil
+			}
+			return e.IntValue, nil
 		}
 		return e.Number, nil
 	case "string":
@@ -2427,7 +2431,7 @@ func (r *Runtime) registerBuiltins() {
 		if err != nil || port < 0 || port > 65535 {
 			return nil, fmt.Errorf("%s: port tidak sah", name)
 		}
-		listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, port))
+		listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.FormatInt(port, 10)))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -2449,7 +2453,7 @@ func (r *Runtime) registerBuiltins() {
 		if err != nil || port < 0 || port > 65535 {
 			return nil, fmt.Errorf("sambung: port tidak sah")
 		}
-		conn, err := net.Dial("tcp", fmt.Sprintf("%s:%d", display(a[0]), port))
+		conn, err := net.Dial("tcp", net.JoinHostPort(display(a[0]), strconv.FormatInt(port, 10)))
 		if err != nil {
 			return nil, fmt.Errorf("sambung: %w", err)
 		}

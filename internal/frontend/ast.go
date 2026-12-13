@@ -26,15 +26,16 @@ type Case struct {
 }
 
 type Expr struct {
-	Kind    string  `json:"kind"`
-	Text    string  `json:"text,omitempty"`
-	Number  float64 `json:"number,omitempty"`
-	Integer bool    `json:"integer,omitempty"`
-	Bool    bool    `json:"bool,omitempty"`
-	Name    string  `json:"name,omitempty"`
-	Left    *Expr   `json:"left,omitempty"`
-	Right   *Expr   `json:"right,omitempty"`
-	Args    []*Expr `json:"args,omitempty"`
-	Items   []*Expr `json:"items,omitempty"`
-	Line    int     `json:"line,omitempty"`
+	Kind     string  `json:"kind"`
+	Text     string  `json:"text,omitempty"`
+	Number   float64 `json:"number,omitempty"`
+	IntValue int64   `json:"int_value,omitempty"`
+	Integer  bool    `json:"integer,omitempty"`
+	Bool     bool    `json:"bool,omitempty"`
+	Name     string  `json:"name,omitempty"`
+	Left     *Expr   `json:"left,omitempty"`
+	Right    *Expr   `json:"right,omitempty"`
+	Args     []*Expr `json:"args,omitempty"`
+	Items    []*Expr `json:"items,omitempty"`
+	Line     int     `json:"line,omitempty"`
 }

@@ -486,7 +486,10 @@ func (p *Parser) parsePrefix() (*Expr, error) {
 			base = 0
 		}
 		if v, err := strconv.ParseInt(t.Text, base, 64); err == nil {
-			return &Expr{Kind: "number", Number: float64(v), Integer: true, Line: t.Line}, nil
+			return &Expr{Kind: "number", Number: float64(v), IntValue: v, Integer: true, Line: t.Line}, nil
+		}
+		if !strings.ContainsAny(t.Text, ".eE") {
+			return nil, diag(t, "literal bilangan bulat melebihi batas 64-bit")
 		}
 		v, err := strconv.ParseFloat(t.Text, 64)
 		if err != nil {
