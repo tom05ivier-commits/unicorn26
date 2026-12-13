@@ -10,3 +10,7 @@ Thumbs.db
 *.swp
 *.swo
 .idea/
+
+# Salinan sementara/arsip manual
+*.bak-*
+*~
